@@ -160,10 +160,36 @@
     };
     download(`plantilla_${which}.csv`, T[which], 'text/csv');
   }
+  /* Descargas: dentro del visor de artefactos de Claude se usa la capacidad "downloads";
+     fuera de él (archivo local), un enlace de descarga normal. */
+  let dlNS = null;
+  try {
+    if (window.claude && typeof window.claude.use === 'function') {
+      window.claude.use('downloads').then((n) => { dlNS = n; if (n) document.body.classList.add('in-viewer'); setPrintLabel(); }).catch(() => {});
+    }
+  } catch (e) { /* sin visor */ }
+  const DL_ERR = { declined: 'Descarga cancelada.', rate_limited: 'Hay otra descarga pendiente de confirmar; reintentá en unos segundos.', rejected_extension: 'Formato de archivo no admitido por el visor.', extension_not_enabled: 'Este formato no está disponible en este visor.', too_large: 'El archivo es demasiado grande para este visor.', host_unavailable: 'Esta app no puede guardar archivos. Abrí el artefacto en un navegador o en una computadora.' };
+  function notify(msg, type = 'info') {
+    let t = document.getElementById('vn-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'vn-toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = msg; t.className = 'show ' + type;
+    clearTimeout(notify._h); notify._h = setTimeout(() => { t.className = ''; }, 4500);
+  }
   function download(name, content, type) {
+    const blob = content instanceof Blob ? content : new Blob([content], { type });
+    if (dlNS) {
+      return dlNS.save({ filename: name, data: blob })
+        .then(() => notify('Archivo entregado: ' + name, 'ok'))
+        .catch((e) => notify(DL_ERR[e && e.code] || 'No se pudo descargar el archivo en este visor.', e && e.code === 'declined' ? 'info' : 'err'));
+    }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
+    a.href = URL.createObjectURL(blob);
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    return Promise.resolve();
+  }
+  function setPrintLabel() {
+    const b = document.getElementById('report-print');
+    if (b) b.textContent = dlNS ? 'PDF (descargar e imprimir)' : 'Imprimir / PDF';
   }
 
   /* ---------------- Recálculo ---------------- */
@@ -345,7 +371,7 @@
     </div>`;
   }
   function openReport() {
-    if (!state.periodo) return alert('No hay resultados para reportar.');
+    if (!state.periodo) return notify('No hay resultados para reportar.');
     const includeOk = $('#rep-all').checked;
     $('#report-body').innerHTML = buildReport(state.periodo, includeOk);
     $('#report').classList.add('show');
@@ -354,15 +380,22 @@
   function closeReport() { $('#report').classList.remove('show'); document.body.classList.remove('has-report'); }
   $('#btn-report').addEventListener('click', openReport);
   $('#report-close').addEventListener('click', closeReport);
-  $('#report-print').addEventListener('click', () => window.print());
-  $('#report-html').addEventListener('click', () => {
+  function reportHTML(autoPrint) {
     const css = document.getElementById('app-css').textContent;
-    download(`reporte_validacion_${state.periodo}.html`, `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Reporte ${state.periodo}</title><style>${css}</style></head><body class="standalone">${$('#report-body').innerHTML}</body></html>`, 'text/html');
+    const fonts = (document.getElementById('app-fonts') || {}).textContent || '';
+    const pr = autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(function(){window.print()},300)})<\/script>' : '';
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Reporte ${state.periodo}</title><style>${fonts}</style><style>${css}</style></head><body class="standalone">${$('#report-body').innerHTML}${pr}</body></html>`;
+  }
+  // En el visor de artefactos window.print está bloqueado: se entrega un HTML que abre el diálogo de impresión al abrirse.
+  $('#report-print').addEventListener('click', () => {
+    if (dlNS) return download(`reporte_validacion_${state.periodo}_imprimir.html`, reportHTML(true), 'text/html');
+    window.print();
   });
+  $('#report-html').addEventListener('click', () => download(`reporte_validacion_${state.periodo}.html`, reportHTML(false), 'text/html'));
 
   /* ---------------- Exportar Excel ---------------- */
   $('#btn-xlsx').addEventListener('click', () => {
-    if (!state.periodo) return alert('No hay resultados para exportar.');
+    if (!state.periodo) return notify('No hay resultados para exportar.');
     const wb = XLSX.utils.book_new();
     const rows = [];
     for (const per of Object.keys(state.results).sort()) for (const x of Object.values(state.results[per])) {
@@ -374,7 +407,8 @@
     const P = state.params;
     const prow = [{ Parametro: 'Tolerancia', Valor: P.tolerancia }, ...Object.entries(P.aportes).map(([k, v]) => ({ Parametro: 'Aporte ' + k + ' %', Valor: v })), ...Object.entries(P.contribuciones.regimenes).map(([k, v]) => ({ Parametro: 'Contrib. ' + k + ' %', Valor: v.pct, Fuente: v.ref })), { Parametro: 'Contrib. obra social %', Valor: P.contribuciones.obraSocial }, { Parametro: 'Detracción', Valor: P.contribuciones.detraccion }, ...Object.entries(P.topes).map(([k, v]) => ({ Parametro: 'Tope máx. ' + k, Valor: v.max, Fuente: v.fuente })), ...Object.entries(P.criterios).map(([k, v]) => ({ Parametro: 'Criterio ' + k, Valor: v ? 'Sí' : 'No' }))];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(prow), 'Parametros');
-    XLSX.writeFile(wb, `validacion_nomina_${state.periodo}.xlsx`);
+    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    download(`validacion_nomina_${state.periodo}.xlsx`, new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   });
 
   /* ---------------- Parámetros ---------------- */
@@ -437,7 +471,7 @@
     $('#br-lin').addEventListener('change', (e) => { brand.linea = e.target.value; saveBrand(); });
     $('#br-logo').addEventListener('change', (e) => {
       const f = e.target.files[0]; if (!f) return;
-      if (f.size > 300 * 1024) return alert('El logo supera 300 KB.');
+      if (f.size > 300 * 1024) return notify('El logo supera 300 KB.');
       const rd = new FileReader(); rd.onload = () => { brand.logo = rd.result; saveBrand(); renderParams(); }; rd.readAsDataURL(f);
     });
     $('#br-del').addEventListener('click', () => { brand.logo = ''; saveBrand(); renderParams(); });
@@ -456,7 +490,7 @@
     $$('[data-deltope]').forEach((b) => b.addEventListener('click', () => { delete state.params.topes[b.dataset.deltope]; saveParams(); renderParams(); }));
     $('#add-tope').addEventListener('click', () => {
       const per = $('#new-tope-per').value, max = parseFloat($('#new-tope-max').value);
-      if (!per || !isFinite(max)) return alert('Indique período y base máxima.');
+      if (!per || !isFinite(max)) return notify('Indique período y base máxima.');
       state.params.topes[per] = { min: parseFloat($('#new-tope-min').value) || null, max, fuente: $('#new-tope-src').value || 'Ingresado por el usuario' };
       saveParams(); renderParams();
     });
