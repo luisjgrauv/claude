@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validador de Nómina — Argentina</title>
+<style id="app-css">/*__CSS__*/</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">✔</span><div><div class="t1">Validador de Nómina</div><div class="t2">Recálculo por empleado según normativa argentina y condiciones pactadas · v0.1</div></div></div>
+  <div class="privacy">🔒 Procesamiento 100% local: los archivos no salen de este equipo. Nombres, CUIL y DNI se descartan al leer.</div>
+</header>
+<nav class="tabs">
+  <button class="tab active" data-tab="p-load">1 · Cargar archivos</button>
+  <button class="tab" data-tab="p-results">2 · Validación</button>
+  <button class="tab" data-tab="p-params">3 · Parámetros</button>
+  <button class="tab" data-tab="p-map">4 · Mapeo de conceptos</button>
+  <button class="tab" data-tab="p-help">5 · Formatos y alcance</button>
+</nav>
+<main>
+  <section id="p-load" class="panel active">
+    <div class="grid2">
+      <div>
+        <div id="dropzone" class="dropzone">
+          <div class="dz-icon">⇪</div>
+          <div><b>Arrastre aquí los archivos</b> o <label class="link">selecciónelos<input id="file-input" type="file" multiple accept=".xlsx,.xls,.csv,.txt,.pdf" hidden></label></div>
+          <div class="muted">Maestro de empleados + nómina(s) mensual(es) · Excel, CSV o PDF · puede cargar varios meses</div>
+        </div>
+        <div class="row">
+          <label>Período por defecto (si el archivo no lo indica) <input type="month" id="fallback-period"></label>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btn-sample">Cargar datos de ejemplo (sintéticos)</button>
+          <button class="btn" id="btn-clear">Borrar datos cargados</button>
+        </div>
+        <div class="row"><span class="muted">Plantillas:</span>
+          <button class="btn sm" data-tpl="maestro">Maestro de empleados</button>
+          <button class="btn sm" data-tpl="larga">Nómina formato largo</button>
+          <button class="btn sm" data-tpl="ancha">Nómina formato ancho</button>
+        </div>
+      </div>
+      <div>
+        <h3>Registro</h3>
+        <div id="log" class="log"></div>
+      </div>
+    </div>
+    <h3>Archivos cargados</h3>
+    <div id="files"></div>
+  </section>
+
+  <section id="p-results" class="panel">
+    <div class="toolbar">
+      <label>Período <select id="sel-period"></select></label>
+      <div class="seg"><button class="active" data-filter="ALL">Todos</button><button data-filter="DIF">Con diferencias</button><button data-filter="OK">Correctos</button></div>
+      <input id="search" type="search" placeholder="Buscar legajo…">
+      <button class="btn sm" id="btn-expand">Expandir / contraer</button>
+      <span class="spacer"></span>
+      <label class="chk sm"><input type="checkbox" id="rep-all"> incluir conceptos correctos</label>
+      <button class="btn primary" id="btn-report">Reporte resumen</button>
+      <button class="btn" id="btn-xlsx">Exportar Excel</button>
+    </div>
+    <div id="kpis" class="kpis"></div>
+    <div class="legend"><span class="st st-ok">✔</span> Correcto <span class="st st-dif">✖</span> Diferencia <span class="st st-info">ⓘ</span> No recalculado (se toma de la nómina) <span class="st st-noinf">—</span> No informado en la nómina</div>
+    <div id="results"></div>
+  </section>
+
+  <section id="p-params" class="panel">
+    <div class="toolbar">
+      <b>Parámetros normativos y criterios</b><span class="spacer"></span>
+      <button class="btn sm" id="btn-params-export">Exportar JSON</button>
+      <label class="btn sm">Importar JSON<input type="file" id="params-import" accept=".json" hidden></label>
+      <button class="btn sm" id="btn-params-reset">Restaurar por defecto</button>
+    </div>
+    <div class="note warn">Los valores por defecto fueron relevados al 03/12/2026 y deben validarse contra el Boletín Oficial antes de su uso. Todo cambio recalcula al instante y se guarda en este navegador.</div>
+    <div id="params"></div>
+  </section>
+
+  <section id="p-map" class="panel">
+    <div class="toolbar"><b>Mapeo de conceptos de la nómina a conceptos internos</b><span class="spacer"></span><button class="btn sm" id="btn-map-reset">Restablecer mapeo automático</button></div>
+    <p class="muted">La app reconoce los conceptos por código o por descripción (sinónimos habituales). Los conceptos sin mapear se listan primero y no se validan. El mapeo se guarda en este navegador.</p>
+    <div id="map"></div>
+  </section>
+
+  <section id="p-help" class="panel help">
+    <h3>Archivos de entrada</h3>
+    <p><b>1. Maestro de empleados (condiciones pactadas).</b> Una fila por legajo (o varias, con <code>periodo_desde</code>, para cambios de básico por paritaria).</p>
+    <table class="tbl"><thead><tr><th>Columna</th><th>Contenido</th><th>Ejemplo</th></tr></thead><tbody>
+      <tr><td>legajo</td><td>Número de empleado (identificador anónimo)</td><td>1001</td></tr>
+      <tr><td>periodo_desde</td><td>Opcional. Vigencia de la fila (AAAA-MM)</td><td>2026-12</td></tr>
+      <tr><td>convenio, categoria</td><td>CCT y categoría</td><td>CCT 130/75 · Vendedor B</td></tr>
+      <tr><td>fecha_ingreso, fecha_egreso</td><td>AAAA-MM-DD o DD/MM/AAAA</td><td>2019-05-10</td></tr>
+      <tr><td>basico</td><td>Básico mensual pactado a jornada completa</td><td>1250000</td></tr>
+      <tr><td>jornada_pct</td><td>% de jornada (100 = completa)</td><td>50</td></tr>
+      <tr><td>pct_antig_anual, base_antig</td><td>% por año de antigüedad · BASICO o BASICO_ADIC</td><td>1 · BASICO</td></tr>
+      <tr><td>pct_presentismo</td><td>% de presentismo</td><td>8.33</td></tr>
+      <tr><td>adicional_fijo, no_rem_fijo</td><td>Adicional remunerativo pactado · suma no remunerativa</td><td>0 · 40000</td></tr>
+      <tr><td>divisor_hora</td><td>Horas mensuales para valor hora</td><td>200</td></tr>
+      <tr><td>afiliado_sindicato, pct_sindicato</td><td>S/N · % cuota sindical</td><td>S · 2</td></tr>
+      <tr><td>pct_aporte_cct</td><td>Aporte convencional (p. ej. FAECYS)</td><td>0.5</td></tr>
+      <tr><td>regimen_contrib</td><td>GENERAL_20_40 · GENERAL_18 · RIFL</td><td>GENERAL_20_40</td></tr>
+      <tr><td>pct_art, art_fijo, seguro_vida</td><td>Alícuota ART · fijo ART · prima SVO</td><td>2.8 · 900 · 350</td></tr>
+    </tbody></table>
+    <p><b>2. Nómina mensual.</b> Tres formatos admitidos:</p>
+    <ul>
+      <li><b>Formato largo</b> (recomendado): <code>periodo, legajo, codigo, concepto, cantidad, importe</code> — una fila por concepto.</li>
+      <li><b>Formato ancho</b>: una fila por legajo y una columna por concepto; la cantidad va en una columna “&lt;concepto&gt; cant”.</li>
+      <li><b>PDF</b> (experimental): recibos con texto seleccionable que indiquen “Legajo” y “Período”. No admite PDF escaneados (imagen).</li>
+    </ul>
+    <p>Las cantidades que el motor usa como novedad del mes son: horas extra 50% y 100% (horas), plus vacacional (días de vacaciones) e inasistencias (días). El período se toma de la columna <code>periodo</code>, del nombre del archivo (p. ej. <code>nomina_2026-12.csv</code>) o del “período por defecto”.</p>
+    <h3>Qué recalcula la versión 0.1</h3>
+    <table class="tbl"><thead><tr><th>Concepto</th><th>Regla</th></tr></thead><tbody>
+      <tr><td>Básico</td><td>Básico × jornada × días trabajados/30 (ingresos y egresos en el mes)</td></tr>
+      <tr><td>Antigüedad</td><td>Base × % anual × años completos al cierre del período</td></tr>
+      <tr><td>Presentismo</td><td>(Básico + antigüedad + adicional) × %; se pierde con inasistencias injustificadas (configurable)</td></tr>
+      <tr><td>Horas extra</td><td>Valor hora = remuneración mensual / divisor; × 1,5 o × 2 (art. 201 LCT)</td></tr>
+      <tr><td>Plus vacacional</td><td>Remuneración/25 − remuneración/30 por día (art. 155 LCT)</td></tr>
+      <tr><td>SAC</td><td>50% de la mejor remuneración normal y habitual del semestre × proporción trabajada; usa los meses cargados</td></tr>
+      <tr><td>Aportes</td><td>11% + 3% + 3% sobre base con tope máximo del período; SAC con tope propio del 50%</td></tr>
+      <tr><td>Sindicato / CCT</td><td>% sobre remunerativo (+ no remunerativo, configurable), sin tope</td></tr>
+      <tr><td>Contribuciones</td><td>20,40% / 18% / RIFL sobre remuneración − detracción; obra social 6%; ART; seguro de vida</td></tr>
+      <tr><td>Ganancias y otras deducciones</td><td>No se recalculan: se toman de la nómina y se marcan ⓘ</td></tr>
+    </tbody></table>
+    <h3>Limitaciones conocidas</h3>
+    <ul>
+      <li>Las reglas de cada CCT (antigüedad, presentismo, adicionales, escalas) se parametrizan por empleado; no hay escalas salariales precargadas.</li>
+      <li>No valida las cantidades (horas, días) contra el control de asistencia: valida importes dadas esas cantidades.</li>
+      <li>No contempla todavía: licencias especiales, vacaciones no gozadas, indemnizaciones, embargos, Fondo de Asistencia Laboral (Ley 27.802) ni reducciones de contribuciones distintas de las parametrizadas.</li>
+    </ul>
+  </section>
+</main>
+
+<div id="modal" class="modal"><div class="modal-card"><button id="modal-close" class="btn-x big" title="Cerrar">✕</button><div id="modal-body"></div></div></div>
+<div id="report" class="report"><div class="report-bar"><b>Reporte resumen</b><span class="spacer"></span><button class="btn" id="report-print">Imprimir / PDF</button><button class="btn" id="report-html">Descargar HTML</button><button class="btn" id="report-close">Cerrar</button></div><div id="report-body"></div></div>
+
+<script id="pdfjs-worker" type="text/plain">/*__PDFJS_WORKER__*/</script>
+<script>/*__XLSX__*/</script>
+<script>/*__PDFJS__*/</script>
+<script>/*__ENGINE__*/</script>
+<script>/*__PARSERS__*/</script>
+<script>window.SAMPLES = /*__SAMPLES__*/;</script>
+<script>/*__APP__*/</script>
+</body>
+</html>
