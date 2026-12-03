@@ -14,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('file://' + path.join(ROOT, 'validador-nomina.html'));
+  await page.goto('file://' + path.join(ROOT, process.env.HTML || 'validador-nomina.html'));
   await page.click('#btn-sample');
   await page.waitForSelector('.emp');
   const summary = await page.evaluate(() => {

@@ -43,6 +43,7 @@
       heEnBaseSac: true, // horas extra integran la mejor remuneración (si son habituales)
       sacTopeSeparado: true, // SAC con tope propio = 50% del tope máximo
       perdidaPresentismoPorInasistencia: true,
+      inasistenciasToleradas: 0, // inasistencias injustificadas que el CCT tolera sin perder presentismo
     },
   };
 
@@ -148,8 +149,40 @@
       pct_art: num(row.pct_art),
       art_fijo: num(row.art_fijo),
       seguro_vida: num(row.seguro_vida),
+      // Pisos de convenio (opcionales: vacío = Dato faltante, no se controla el piso)
+      basico_cct: numOrNull(row.basico_cct),
+      pct_antig_cct: numOrNull(row.pct_antig_cct),
+      pct_presentismo_cct: numOrNull(row.pct_presentismo_cct),
+      // Mejoras pactadas sobre la ley (vacío = mínimo legal)
+      recargo_he50: num(row.recargo_he50, 50),
+      recargo_he100: num(row.recargo_he100, 100),
+      dias_vac_pactados: num(row.dias_vac_pactados, 0),
     };
   }
+  function numOrNull(v) { if (v == null || String(v).trim() === '') return null; const n = num(v, NaN); return isFinite(n) ? n : null; }
+
+  /* ---------------------------------------------------------------
+   * Jerarquía: acuerdo individual vs. piso legal / convencional.
+   * Prevalece lo pactado si es igual o más favorable (arts. 8 y 9 LCT;
+   * art. 959 CCyC). Si es inferior, la cláusula es nula y se sustituye
+   * por el mínimo (arts. 7, 12 y 13 LCT).
+   * ------------------------------------------------------------- */
+  function jerarquia(concepto, pactado, minimo, fuenteMin, fmt) {
+    if (minimo == null) {
+      return { aplicado: pactado, fuente: 'ACUERDO', estado: 'SIN_PISO',
+        texto: `Se aplica lo pactado (${fmt(pactado)}). Dato faltante: no se cargó el mínimo de ${fuenteMin}; no se puede verificar el piso.` };
+    }
+    if (pactado >= minimo - 1e-9) {
+      return { aplicado: pactado, fuente: pactado > minimo + 1e-9 ? 'ACUERDO' : 'ACUERDO=' + fuenteMin, estado: 'OK',
+        texto: pactado > minimo + 1e-9
+          ? `Pactado ${fmt(pactado)} ≥ mínimo ${fuenteMin} ${fmt(minimo)}: prevalece el acuerdo individual por ser más favorable (arts. 8 y 9 LCT; art. 959 CCyC).`
+          : `Pactado ${fmt(pactado)} = mínimo ${fuenteMin}: se aplica ese valor.` };
+    }
+    return { aplicado: minimo, fuente: fuenteMin, estado: 'INFERIOR',
+      texto: `Pactado ${fmt(pactado)} < mínimo ${fuenteMin} ${fmt(minimo)}: la cláusula es nula y se sustituye por el mínimo (arts. 7, 12 y 13 LCT).`,
+      alerta: `${concepto}: el acuerdo individual (${fmt(pactado)}) es inferior al mínimo de ${fuenteMin} (${fmt(minimo)}); se recalculó con el mínimo (arts. 7, 12 y 13 LCT).` };
+  }
+  function diasVacLegales(anios) { return anios < 5 ? 14 : anios < 10 ? 21 : anios < 20 ? 28 : 35; }
 
   /* Elige la versión del maestro vigente para el período (columna periodo_desde opcional) */
   function pickEmployeeVersion(versions, periodo) {
@@ -175,7 +208,7 @@
     const q = (k) => num(L[k] && L[k].cantidad);
     const has = (k) => !!L[k];
     const out = {};
-    const meta = { supuestos: [], alertas: [] };
+    const meta = { supuestos: [], alertas: [], alertasLegales: [] };
     const { start, end, m } = periodBounds(periodo);
     const J = emp.jornada_pct / 100;
 
@@ -189,31 +222,41 @@
     if (prorrateado) diasMes = Math.min(30, Math.max(0, dayDiff(ini, fin)));
     const fDias = diasMes / 30;
 
-    // ---- BÁSICO
-    const basicoMensual = emp.basico * J;
+    const jer = (j) => { if (j.alerta) meta.alertasLegales.push(j.alerta); return j; };
+    const jStep = (j) => ({ label: 'Jerarquía normativa', formula: j.texto, value: j.fuente.startsWith('ACUERDO') ? 'Acuerdo' : j.fuente });
+
+    // ---- BÁSICO (acuerdo vs. básico de convenio de la categoría)
+    const jB = jer(jerarquia('Básico', emp.basico, emp.basico_cct, 'CCT', money));
+    const basicoMensual = jB.aplicado * J;
     const steps_b = [
-      { label: 'Básico pactado (jornada completa)', formula: 'Maestro de empleados', value: money(emp.basico) },
-      { label: 'Jornada', formula: `${pct(emp.jornada_pct)}`, value: money(basicoMensual) },
+      { label: 'Básico pactado (jornada completa)', formula: 'Maestro de condiciones pactadas', value: money(emp.basico) },
+      { label: 'Básico de convenio de la categoría', formula: emp.basico_cct == null ? 'No cargado (Dato faltante)' : 'Escala CCT', value: emp.basico_cct == null ? '—' : money(emp.basico_cct) },
+      jStep(jB),
+      { label: 'Jornada', formula: `${money(jB.aplicado)} × ${pct(emp.jornada_pct)}`, value: money(basicoMensual) },
     ];
     if (prorrateado) steps_b.push({ label: 'Días trabajados en el mes', formula: `${money(basicoMensual)} / 30 × ${diasMes} días (${fmtDate(ini)} a ${fmtDate(fin)})`, value: money(basicoMensual * fDias) });
-    const BASICO = add('BASICO', basicoMensual * fDias, steps_b);
+    const BASICO = add('BASICO', basicoMensual * fDias, steps_b, { jerarquia: jB });
 
-    // ---- ANTIGÜEDAD
+    // ---- ANTIGÜEDAD (% pactado vs. % del CCT)
     const anios = fullYears(emp.fecha_ingreso, end);
     const adicMensual = emp.adicional_fijo * J;
+    const jA = jer(jerarquia('Antigüedad', emp.pct_antig_anual, emp.pct_antig_cct, 'CCT', pct));
+    const pctA = jA.aplicado;
     const baseAntigMensual = emp.base_antig === 'BASICO_ADIC' ? basicoMensual + adicMensual : basicoMensual;
-    const antigMensual = baseAntigMensual * emp.pct_antig_anual / 100 * anios;
+    const antigMensual = baseAntigMensual * pctA / 100 * anios;
     const ANTIG = add('ANTIG', antigMensual * fDias, [
       { label: 'Fecha de ingreso', formula: fmtDate(emp.fecha_ingreso), value: '' },
       { label: 'Años completos al cierre del período', formula: `al ${fmtDate(end)}`, value: `${anios} años` },
+      jStep(jA),
       { label: 'Base de cálculo', formula: emp.base_antig === 'BASICO_ADIC' ? 'Básico + adicional pactado' : 'Básico mensual', value: money(baseAntigMensual) },
-      { label: 'Antigüedad', formula: `${money(baseAntigMensual)} × ${pct(emp.pct_antig_anual)} × ${anios} años${prorrateado ? ` × ${diasMes}/30` : ''}`, value: money(antigMensual * fDias) },
-    ], { hintData: { baseAntig: baseAntigMensual * fDias, pctA: emp.pct_antig_anual, anios } });
+      { label: 'Antigüedad', formula: `${money(baseAntigMensual)} × ${pct(pctA)} × ${anios} años${prorrateado ? ` × ${diasMes}/30` : ''}`, value: money(antigMensual * fDias) },
+    ], { hintData: { baseAntig: baseAntigMensual * fDias, pctA, anios }, jerarquia: jA });
 
-    // ---- ADICIONAL PACTADO
+    // ---- ADICIONAL PACTADO (mejora individual: obliga mientras no se modifique — art. 959 CCyC)
     const ADIC = add('ADIC_FIJO', adicMensual * fDias, [
       { label: 'Adicional pactado × jornada', formula: `${money(emp.adicional_fijo)} × ${pct(emp.jornada_pct)}${prorrateado ? ` × ${diasMes}/30` : ''}`, value: money(adicMensual * fDias) },
-    ]);
+      { label: 'Jerarquía normativa', formula: 'Mejora individual sobre el CCT: rige mientras no se modifique por acuerdo válido (art. 959 CCyC; art. 12 LCT según Ley 27.802).', value: 'Acuerdo' },
+    ], { jerarquia: { fuente: 'ACUERDO', estado: 'OK' } });
 
     // ---- INASISTENCIAS (cantidad de días informada en la nómina)
     const diasInas = q('INASIST');
@@ -224,37 +267,51 @@
       { label: 'Descuento', formula: `-${money(baseDia)} × ${diasInas}`, value: money(-baseDia * diasInas) },
     ]);
 
-    // ---- PRESENTISMO
+    // ---- PRESENTISMO (% pactado vs. % del CCT; pérdida según inasistencias toleradas)
+    const jP = jer(jerarquia('Presentismo', emp.pct_presentismo, emp.pct_presentismo_cct, 'CCT', pct));
+    const pctP = jP.aplicado;
+    const toleradas = num(C.inasistenciasToleradas, 0);
     const basePres = BASICO + ANTIG + ADIC;
-    const pierde = C.perdidaPresentismoPorInasistencia && diasInas > 0;
-    const PRESENT = add('PRESENT', pierde ? 0 : basePres * emp.pct_presentismo / 100, [
+    const pierde = C.perdidaPresentismoPorInasistencia && diasInas > toleradas;
+    const PRESENT = add('PRESENT', pierde ? 0 : basePres * pctP / 100, [
       { label: 'Base', formula: `Básico ${money(BASICO)} + Antig. ${money(ANTIG)} + Adic. ${money(ADIC)}`, value: money(basePres) },
-      { label: 'Porcentaje pactado', formula: pct(emp.pct_presentismo), value: '' },
+      jStep(jP),
       pierde
-        ? { label: 'Inasistencias injustificadas en el mes', formula: `${diasInas} día(s) → se pierde el presentismo`, value: money(0) }
-        : { label: 'Presentismo', formula: `${money(basePres)} × ${pct(emp.pct_presentismo)}`, value: money(basePres * emp.pct_presentismo / 100) },
-    ]);
+        ? { label: 'Inasistencias injustificadas en el mes', formula: `${diasInas} día(s) > ${toleradas} tolerada(s) por el CCT → se pierde el presentismo`, value: money(0) }
+        : { label: 'Presentismo', formula: `${money(basePres)} × ${pct(pctP)}`, value: money(basePres * pctP / 100) },
+    ], { jerarquia: jP });
 
-    // ---- VALOR HORA y HORAS EXTRA
-    const presMensual = pierde ? 0 : (basicoMensual + antigMensual + adicMensual) * emp.pct_presentismo / 100;
+    // ---- VALOR HORA y HORAS EXTRA (recargo pactado vs. mínimo art. 201 LCT)
+    const presMensual = pierde ? 0 : (basicoMensual + antigMensual + adicMensual) * pctP / 100;
     const baseHora = basicoMensual + antigMensual + adicMensual + (C.presentismoEnBaseHoras ? presMensual : 0);
     const vh = baseHora / emp.divisor_hora;
     const stepsVH = [
       { label: 'Remuneración mensual base', formula: `Básico + Antig. + Adic.${C.presentismoEnBaseHoras ? ' + Presentismo' : ''} (mes completo)`, value: money(baseHora) },
-      { label: 'Valor hora', formula: `${money(baseHora)} / ${emp.divisor_hora} hs`, value: money(vh) },
+      { label: 'Valor hora', formula: `${money(baseHora)} / ${emp.divisor_hora} hs (divisor de la jornada pactada)`, value: money(vh) },
     ];
     const h50 = q('HE50'), h100 = q('HE100');
-    const HE50 = add('HE50', vh * 1.5 * h50, [...stepsVH, { label: 'Horas extra 50%', formula: `${money(vh)} × 1,5 × ${h50} hs`, value: money(vh * 1.5 * h50) }], { hintData: { baseHora, factor: 1.5, horas: h50 } });
-    const HE100 = add('HE100', vh * 2 * h100, [...stepsVH, { label: 'Horas extra 100%', formula: `${money(vh)} × 2 × ${h100} hs`, value: money(vh * 2 * h100) }], { hintData: { baseHora, factor: 2, horas: h100 } });
+    const j50 = jer(jerarquia('Recargo horas extra 50%', emp.recargo_he50, 50, 'LEY (art. 201 LCT)', pct));
+    const j100 = jer(jerarquia('Recargo horas extra 100%', emp.recargo_he100, 100, 'LEY (art. 201 LCT)', pct));
+    const f50 = 1 + j50.aplicado / 100, f100 = 1 + j100.aplicado / 100;
+    const fx = (f) => f.toLocaleString('es-AR', { maximumFractionDigits: 4 });
+    const HE50 = add('HE50', vh * f50 * h50, [...stepsVH, jStep(j50), { label: 'Horas extra al 50%', formula: `${money(vh)} × ${fx(f50)} × ${h50} hs`, value: money(vh * f50 * h50) }], { hintData: { baseHora, factor: f50, horas: h50 }, jerarquia: j50 });
+    const HE100 = add('HE100', vh * f100 * h100, [...stepsVH, jStep(j100), { label: 'Horas extra al 100%', formula: `${money(vh)} × ${fx(f100)} × ${h100} hs`, value: money(vh * f100 * h100) }], { hintData: { baseHora, factor: f100, horas: h100 }, jerarquia: j100 });
+    if (h50 + h100 > 30) meta.alertasLegales.push(`Horas extra: ${h50 + h100} h en el mes superan el límite de 30 h mensuales (Dec. 484/2000), salvo autorización. Verificar si existe banco de horas pactado por escrito (art. 197 bis LCT, Ley 27.802).`);
 
-    // ---- PLUS VACACIONAL (días de vacaciones informados en la nómina)
+    // ---- PLUS VACACIONAL (días informados; control contra art. 150 LCT o lo pactado)
     const diasVac = q('PLUS_VAC');
     const plusDia = baseHora / 25 - baseHora / 30;
+    const aniosVac = fullYears(emp.fecha_ingreso, new Date(end.getFullYear(), 11, 31));
+    const diasLey = diasVacLegales(aniosVac);
+    const jV = jerarquia('Días de vacaciones', emp.dias_vac_pactados || diasLey, diasLey, 'LEY (art. 150 LCT)', (x) => `${x} días`);
+    if (emp.dias_vac_pactados && emp.dias_vac_pactados < diasLey) meta.alertasLegales.push(jV.alerta);
+    if (diasVac > jV.aplicado) meta.alertasLegales.push(`Vacaciones: se informaron ${diasVac} días en el mes y corresponden ${jV.aplicado} en el año (art. 150 LCT / acuerdo). Verificar saldo o días no gozados.`);
     const PLUS_VAC = add('PLUS_VAC', plusDia * diasVac, [
-      { label: 'Días de vacaciones gozados', formula: 'Cantidad informada en la nómina', value: `${diasVac} días` },
-      { label: 'Plus por día', formula: `${money(baseHora)} / 25 − ${money(baseHora)} / 30`, value: money(plusDia) },
+      { label: 'Vacaciones anuales que corresponden', formula: `${aniosVac} años de antigüedad al 31/12 → ${diasLey} días corridos (art. 150 LCT)${emp.dias_vac_pactados ? `; pactados ${emp.dias_vac_pactados}` : ''}`, value: `${jV.aplicado} días` },
+      { label: 'Días de vacaciones gozados en el mes', formula: 'Cantidad informada en la nómina', value: `${diasVac} días` },
+      { label: 'Plus por día', formula: `${money(baseHora)} / 25 − ${money(baseHora)} / 30 (art. 155 LCT)`, value: money(plusDia) },
       { label: 'Plus vacacional', formula: `${money(plusDia)} × ${diasVac}`, value: money(plusDia * diasVac) },
-    ]);
+    ], { jerarquia: jV });
 
     const remSinSac = BASICO + ANTIG + ADIC + PRESENT + HE50 + HE100 + PLUS_VAC + INASIST;
     const remHabitual = BASICO + ANTIG + ADIC + PRESENT + INASIST + (C.heEnBaseSac ? HE50 + HE100 : 0);
@@ -290,6 +347,7 @@
     const NOREM = add('NOREM_FIJO', emp.no_rem_fijo * J * fDias, [
       { label: 'Suma no remunerativa pactada × jornada', formula: `${money(emp.no_rem_fijo)} × ${pct(emp.jornada_pct)}${prorrateado ? ` × ${diasMes}/30` : ''}`, value: money(emp.no_rem_fijo * J * fDias) },
     ]);
+    if (NOREM) out.NOREM_FIJO.obs = ['Riesgo de recalificación: la CSJN reconoció carácter remuneratorio a sumas pactadas o dispuestas como no remunerativas ("Pérez c/ Disco", 2009; "González c/ Polimat", 2010; "Díaz c/ Cervecería y Maltería Quilmes", 2013). Contingencia: aportes, contribuciones e incidencia en SAC, vacaciones e indemnizaciones.'];
     const TOT_NOREM = add('TOT_NOREM', NOREM, [{ label: 'Suma de conceptos no remunerativos', formula: '', value: money(NOREM) }]);
 
     // ---- BASES IMPONIBLES
@@ -329,6 +387,7 @@
       ? [{ label: 'Base (sin tope)', formula: `Rem. ${money(TOT_REM)}${C.sindicatoSobreNoRem ? ` + No rem. ${money(NOREM)}` : ''}`, value: money(baseSind) },
          { label: 'Cuota sindical', formula: `${money(baseSind)} × ${pct(emp.pct_sindicato)}`, value: money(baseSind * emp.pct_sindicato / 100) }]
       : [{ label: 'Empleado no afiliado', formula: 'Maestro: afiliado_sindicato = N', value: money(0) }]);
+    if (emp.pct_aporte_cct > 2) meta.alertasLegales.push(`Aporte convencional ${emp.pct_aporte_cct}% supera el tope del 2% de las contribuciones solidarias (Ley 14.250 art. 9, texto Ley 27.802 — verificar). La cuota de afiliación no integra el tope.`);
     const APORTE_CCT = add('APORTE_CCT', baseSind * emp.pct_aporte_cct / 100, [
       { label: 'Base', formula: `Rem. ${money(TOT_REM)}${C.sindicatoSobreNoRem ? ` + No rem. ${money(NOREM)}` : ''}`, value: money(baseSind) },
       { label: 'Aporte convencional', formula: `${money(baseSind)} × ${pct(emp.pct_aporte_cct)}`, value: money(baseSind * emp.pct_aporte_cct / 100) },
@@ -403,6 +462,7 @@
       for (const [k, v] of Object.entries(H.regs)) if (v.pct !== H.pct && near(nomina, H.baseSS * v.pct / 100)) out.push(`La nómina aplicó la alícuota ${v.pct}% (${k}) en lugar de ${H.pct}% (${H.reg}).`);
       if (!out.length && near(nomina, H.baseCont * H.pct / 100)) out.push('La nómina no aplicó la detracción sobre la base de contribuciones.');
     }
+    if (c.jerarquia && c.jerarquia.estado === 'INFERIOR') out.push('El acuerdo individual está por debajo del mínimo legal o convencional. Si la nómina aplicó lo pactado, la cláusula es nula y corresponde el mínimo (arts. 7, 12 y 13 LCT).');
     if (nomina === 0 && c.calc !== 0) out.push('El concepto no figura en la nómina, pero según las condiciones pactadas corresponde liquidarlo.');
     return out;
   }
@@ -436,6 +496,7 @@
         codigo: inPayroll ? L[key].codigo : null,
         nomina: inPayroll ? nom : null, calc: c.calc, dif: inPayroll ? dif : r2(-c.calc), status,
         steps: c.steps, hints: status === 'DIF' ? hints(key, c, nom, params) : [],
+        jerarquia: c.jerarquia || null, obs: c.obs || [],
       });
     }
     addCascadeHints(rows, params);
@@ -445,6 +506,7 @@
   /* Diferencias derivadas: un concepto que se calcula sobre otro con diferencia */
   const REM_KEYS = ['BASICO', 'ANTIG', 'ADIC_FIJO', 'PRESENT', 'HE50', 'HE100', 'PLUS_VAC', 'INASIST', 'SAC'];
   const DEPS = {
+    ANTIG: ['BASICO', 'ADIC_FIJO'],
     PRESENT: ['BASICO', 'ANTIG', 'ADIC_FIJO'],
     HE50: ['BASICO', 'ANTIG', 'ADIC_FIJO', 'PRESENT'], HE100: ['BASICO', 'ANTIG', 'ADIC_FIJO', 'PRESENT'], PLUS_VAC: ['BASICO', 'ANTIG', 'ADIC_FIJO', 'PRESENT'],
     INASIST: ['BASICO', 'ANTIG', 'ADIC_FIJO'], SAC: ['BASICO', 'ANTIG', 'ADIC_FIJO', 'PRESENT', 'HE50', 'HE100'],
@@ -468,10 +530,10 @@
         r.hints.push(full
           ? `Diferencia arrastrada: se explica íntegramente por ${names}.`
           : `Diferencia parcialmente explicada por ${names} (${money(explained)}); el resto (${money(r2(r.dif - explained))}) requiere revisión.`);
-      } else if (DEPS[r.key] && !r.hints.length) {
+      } else if (DEPS[r.key]) {
         const src = DEPS[r.key].filter(isDif);
         if (src.length) r.derived = true;
-        if (src.length) r.hints.push(`Diferencia derivada: el concepto se calcula sobre ${src.map((k) => by[k].label).join(', ')}, que tiene diferencia. Corregido el origen, debería ajustarse.`);
+        if (src.length) r.hints.unshift(`Diferencia derivada: el concepto se calcula sobre ${src.map((k) => by[k].label).join(', ')}, que tiene diferencia. Corregido el origen, debería ajustarse.`);
       }
     }
   }

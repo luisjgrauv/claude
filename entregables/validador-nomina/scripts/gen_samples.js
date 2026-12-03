@@ -15,7 +15,14 @@ const maestroRows = [
   { legajo: 1005, apellido_nombre: 'EJEMPLO, PERSONA CINCO', cuil: '20-00000005-0', convenio: 'CCT 130/75', categoria: 'Maestranza C', fecha_ingreso: '2021-11-03', basico: 1180000, jornada_pct: 100, pct_antig_anual: 1, base_antig: 'BASICO', pct_presentismo: 8.33, adicional_fijo: 0, no_rem_fijo: 40000, divisor_hora: 200, afiliado_sindicato: 'N', pct_sindicato: 0, pct_aporte_cct: 0.5, regimen_contrib: 'GENERAL_20_40', pct_art: 2.8, art_fijo: 900, seguro_vida: 350 },
   { legajo: 1006, apellido_nombre: 'EJEMPLO, PERSONA SEIS', cuil: '27-00000006-0', convenio: 'CCT 130/75', categoria: 'Vendedor A (media jornada)', fecha_ingreso: '2026-09-15', basico: 1120000, jornada_pct: 50, pct_antig_anual: 1, base_antig: 'BASICO', pct_presentismo: 8.33, adicional_fijo: 0, no_rem_fijo: 40000, divisor_hora: 100, afiliado_sindicato: 'S', pct_sindicato: 2, pct_aporte_cct: 0.5, regimen_contrib: 'GENERAL_20_40', pct_art: 2.8, art_fijo: 900, seguro_vida: 350 },
   { legajo: 1007, apellido_nombre: 'EJEMPLO, PERSONA SIETE', cuil: '20-00000007-0', convenio: 'CCT 130/75', categoria: 'Administrativo A', fecha_ingreso: '2026-06-01', basico: 1080000, jornada_pct: 100, pct_antig_anual: 1, base_antig: 'BASICO', pct_presentismo: 8.33, adicional_fijo: 0, no_rem_fijo: 40000, divisor_hora: 200, afiliado_sindicato: 'S', pct_sindicato: 2, pct_aporte_cct: 0.5, regimen_contrib: 'RIFL', pct_art: 2.8, art_fijo: 900, seguro_vida: 350 },
+  { legajo: 1008, apellido_nombre: 'EJEMPLO, PERSONA OCHO', cuil: '20-00000008-0', convenio: 'CCT 130/75', categoria: 'Vendedor C', fecha_ingreso: '2025-03-01', basico: 1050000, jornada_pct: 100, pct_antig_anual: 1, base_antig: 'BASICO', pct_presentismo: 8.33, adicional_fijo: 0, no_rem_fijo: 40000, divisor_hora: 200, afiliado_sindicato: 'N', pct_sindicato: 0, pct_aporte_cct: 0.5, regimen_contrib: 'GENERAL_20_40', pct_art: 2.8, art_fijo: 900, seguro_vida: 350 },
 ];
+// Pisos de convenio (escala SINTÉTICA, no es la escala real del CCT) y mejoras pactadas
+const PISOS = { 'Administrativo B': 1180000, 'Vendedor B': 1100000, 'Cajero A': 1150000, 'Maestranza C': 1120000, 'Vendedor A (media jornada)': 1120000, 'Administrativo A': 1080000, 'Vendedor C': 1100000 };
+for (const r of maestroRows) {
+  if (r.convenio === 'Fuera de convenio') { Object.assign(r, { basico_cct: '', pct_antig_cct: '', pct_presentismo_cct: '', recargo_he50: '', recargo_he100: '', dias_vac_pactados: '' }); continue; }
+  Object.assign(r, { basico_cct: PISOS[r.categoria], pct_antig_cct: 1, pct_presentismo_cct: 8.33, recargo_he50: r.legajo === 1001 ? 60 : '', recargo_he100: '', dias_vac_pactados: r.legajo === 1001 ? 21 : '' });
+}
 
 const CODES = {
   BASICO: [100, 'Sueldo básico'], ANTIG: [110, 'Antigüedad'], ADIC_FIJO: [120, 'Adicional pactado'], PRESENT: [130, 'Presentismo'],
@@ -32,13 +39,13 @@ const periods = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12
 // Novedades (cantidades) por período/legajo
 const NOV = {
   '2026-10': { 1005: { HE50: 20 } },
-  '2026-12': { 1001: { PLUS_VAC: 10 }, 1004: { INASIST: 2 }, 1005: { HE50: 12, HE100: 4 } },
+  '2026-12': { 1001: { PLUS_VAC: 10, HE50: 6 }, 1004: { INASIST: 2 }, 1005: { HE50: 12, HE100: 4 } },
 };
 const INFORMADOS = { 1003: { GANANCIAS: 450000 }, 1002: { OTRAS_DED: 100000 } };
 
 const params = E.DEFAULT_PARAMS;
 const emps = maestroRows.map(E.normalizeEmployee);
-const history = {};
+const history = {}, historySys = {};
 const lines = {}; // periodo -> [rows]
 const r2 = E.r2;
 
@@ -52,7 +59,11 @@ for (const per of periods) {
     for (const [k, v] of Object.entries(INFORMADOS[emp.legajo] || {})) L[k] = { cantidad: 0, importe: v };
     const res = E.computeEmployee(emp, { lines: L }, per, { params, history: history[emp.legajo] || [] });
     (history[emp.legajo] ||= []).push({ periodo: per, remHabitual: res.meta.remHabitual });
-    const v = {}; for (const k in res.concepts) v[k] = res.concepts[k].calc;
+    // 1008: el "sistema" liquida el básico pactado e ignora el piso del CCT (error de jerarquía)
+    const sysEmp = emp.legajo === '1008' ? { ...emp, basico_cct: null } : emp;
+    const resSys = E.computeEmployee(sysEmp, { lines: L }, per, { params, history: historySys[emp.legajo] || [] });
+    (historySys[emp.legajo] ||= []).push({ periodo: per, remHabitual: resSys.meta.remHabitual });
+    const v = {}; for (const k in resSys.concepts) v[k] = resSys.concepts[k].calc;
 
     // ---------- ERRORES SEMBRADOS (lo que haría mal el liquidador) ----------
     if (emp.legajo === '1002' && per >= '2026-11') { v.ANTIG = r2(emp.basico * 0.01 * 7); v.PRESENT = r2((v.BASICO + v.ANTIG) * 0.0833); } // 7 años en vez de 8 (arrastra presentismo)

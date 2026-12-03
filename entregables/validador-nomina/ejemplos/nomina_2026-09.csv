@@ -112,3 +112,19 @@ periodo,legajo,codigo,concepto,cantidad,importe
 2026-09,1007,810,Contribución obra social,,70197.84
 2026-09,1007,820,ART,,33658.99
 2026-09,1007,830,Seguro de vida obligatorio,,350
+2026-09,1008,100,Sueldo básico,,1050000
+2026-09,1008,110,Antigüedad,,10500
+2026-09,1008,130,Presentismo,,88339.65
+2026-09,1008,200,Suma no remunerativa,,40000
+2026-09,1008,900,Total remunerativo,,1148839.65
+2026-09,1008,901,Total no remunerativo,,40000
+2026-09,1008,500,Jubilación 11%,,126372.36
+2026-09,1008,510,Ley 19.032 3%,,34465.19
+2026-09,1008,520,Obra social 3%,,34465.19
+2026-09,1008,540,"FAECYS 0,5%",,5944.2
+2026-09,1008,902,Total deducciones,,201246.94
+2026-09,1008,999,Neto a cobrar,,987592.71
+2026-09,1008,800,Contribuciones SS,,232934.54
+2026-09,1008,810,Contribución obra social,,68930.38
+2026-09,1008,820,ART,,33067.51
+2026-09,1008,830,Seguro de vida obligatorio,,350

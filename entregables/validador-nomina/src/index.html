@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Validador de Nómina — Argentina</title>
+<style id="app-fonts">/*__FONTS__*/</style>
 <style id="app-css">/*__CSS__*/</style>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">✔</span><div><div class="t1">Validador de Nómina</div><div class="t2">Recálculo por empleado según normativa argentina y condiciones pactadas · v0.1</div></div></div>
-  <div class="privacy">🔒 Procesamiento 100% local: los archivos no salen de este equipo. Nombres, CUIL y DNI se descartan al leer.</div>
+  <div class="brand" id="brand"></div>
+  <div class="src"><i class="dot"></i><span>Procesamiento local · nombres, CUIL y DNI se descartan al leer</span></div>
+  <span class="ver">v0.2 · normativa al 03/12/2026</span>
 </header>
 <nav class="tabs">
   <button class="tab active" data-tab="p-load">1 · Cargar archivos</button>
@@ -99,6 +101,9 @@
       <tr><td>afiliado_sindicato, pct_sindicato</td><td>S/N · % cuota sindical</td><td>S · 2</td></tr>
       <tr><td>pct_aporte_cct</td><td>Aporte convencional (p. ej. FAECYS)</td><td>0.5</td></tr>
       <tr><td>regimen_contrib</td><td>GENERAL_20_40 · GENERAL_18 · RIFL</td><td>GENERAL_20_40</td></tr>
+      <tr><td>basico_cct, pct_antig_cct, pct_presentismo_cct</td><td>Opcionales. Pisos del convenio de la categoría. Si el acuerdo queda por debajo, se aplica el piso (arts. 7, 12 y 13 LCT). Si están vacíos se marca "Dato faltante".</td><td>1150000 · 1 · 8.33</td></tr>
+      <tr><td>recargo_he50, recargo_he100</td><td>Opcionales. Recargos pactados si mejoran el art. 201 LCT (por defecto 50 y 100)</td><td>60 · 100</td></tr>
+      <tr><td>dias_vac_pactados</td><td>Opcional. Días anuales pactados si superan el art. 150 LCT</td><td>21</td></tr>
       <tr><td>pct_art, art_fijo, seguro_vida</td><td>Alícuota ART · fijo ART · prima SVO</td><td>2.8 · 900 · 350</td></tr>
     </tbody></table>
     <p><b>2. Nómina mensual.</b> Tres formatos admitidos:</p>
@@ -121,6 +126,14 @@
       <tr><td>Contribuciones</td><td>20,40% / 18% / RIFL sobre remuneración − detracción; obra social 6%; ART; seguro de vida</td></tr>
       <tr><td>Ganancias y otras deducciones</td><td>No se recalculan: se toman de la nómina y se marcan ⓘ</td></tr>
     </tbody></table>
+    <h3>Marco normativo y jerarquía</h3>
+    <ol>
+      <li><b>Piso:</b> la LCT, las leyes de seguridad social y el convenio colectivo fijan mínimos que no se pueden reducir (arts. 7, 8 y 12 LCT).</li>
+      <li><b>Acuerdo individual:</b> lo pactado con cada empleado de la sucursal prevalece cuando es igual o más favorable (art. 9 LCT; art. 959 CCyC). La app lo toma del maestro.</li>
+      <li><b>Nulidad y sustitución:</b> si lo pactado queda por debajo del piso, la cláusula es nula y se recalcula con el mínimo (art. 13 LCT). Se informa con ⚖ y la fuente "CCT ⚠" o "Ley ⚠".</li>
+      <li><b>Ley 27.802:</b> según la doctrina relevada, el art. 12 LCT ya no hace irrenunciable lo pactado individualmente por encima del piso. Puede modificarse por acuerdo válido y, mientras no se modifique, obliga. <i>Verificar el texto oficial.</i></li>
+    </ol>
+    <p>En cada concepto, "Ver demostración" muestra la jerarquía aplicada, el cálculo paso a paso, el fundamento (ley, decreto, resolución, convenio, jurisprudencia, doctrina o práctica habitual) y el efecto laboral o previsional de la diferencia. Las citas marcadas <span class="verif">verificar</span> provienen de fuentes secundarias.</p>
     <h3>Limitaciones conocidas</h3>
     <ul>
       <li>Las reglas de cada CCT (antigüedad, presentismo, adicionales, escalas) se parametrizan por empleado; no hay escalas salariales precargadas.</li>
@@ -137,8 +150,10 @@
 <script>/*__XLSX__*/</script>
 <script>/*__PDFJS__*/</script>
 <script>/*__ENGINE__*/</script>
+<script>/*__LEGAL__*/</script>
 <script>/*__PARSERS__*/</script>
-<script>window.SAMPLES = /*__SAMPLES__*/;</script>
+<script>window.SAMPLES = /*__SAMPLES__*/;
+window.BRAND_DEFAULT = /*__BRAND__*/;</script>
 <script>/*__APP__*/</script>
 </body>
 </html>

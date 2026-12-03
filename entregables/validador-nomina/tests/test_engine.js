@@ -35,6 +35,19 @@ eq(r.PRESENT.calc, 0, 'pierde presentismo');
 r = E.computeEmployee(E.normalizeEmployee({ ...base, regimen_contrib: 'RIFL' }), { lines: {} }, '2026-11', ctx()).concepts;
 eq(r.CONT_SS.calc, (r.TOT_REM.calc - 7003.68) * 0.05, 'RIFL 5%');
 
+// Caso 6: jerarquía — básico pactado inferior al CCT → se aplica el CCT (arts. 7, 12, 13 LCT)
+let R6 = E.computeEmployee(E.normalizeEmployee({ ...base, basico: 900000, basico_cct: 950000 }), { lines: {} }, '2026-11', ctx());
+eq(R6.concepts.BASICO.calc, 950000, 'básico sustituido por el mínimo CCT');
+assert.ok(R6.meta.alertasLegales.some((a) => /inferior al mínimo/.test(a))); n++;
+// Caso 7: acuerdo más favorable prevalece (presentismo 10% vs CCT 8,33%; recargo HE 60%)
+R6 = E.computeEmployee(E.normalizeEmployee({ ...base, pct_presentismo: 10, pct_presentismo_cct: 8.33, recargo_he50: 60 }), { lines: { HE50: { cantidad: 10, importe: 0 } } }, '2026-11', ctx()).concepts;
+eq(R6.PRESENT.calc, 106000, '10% pactado sobre 1.060.000');
+eq(R6.HE50.calc, (1060000 + 106000) / 200 * 1.6 * 10, 'recargo pactado 60%');
+assert.strictEqual(R6.PRESENT.jerarquia.fuente, 'ACUERDO'); n++;
+// Caso 8: recargo pactado inferior al legal → se aplica 50% (art. 201 LCT)
+R6 = E.computeEmployee(E.normalizeEmployee({ ...base, recargo_he50: 30 }), { lines: { HE50: { cantidad: 10, importe: 0 } } }, '2026-11', ctx()).concepts;
+eq(R6.HE50.calc, 86122.35, 'recargo mínimo legal 50%');
+
 // Parsers: importes y mapeo
 eq(P.parseAmount('1.234.567,89'), 1234567.89, 'formato AR');
 eq(P.parseAmount('1234567.89'), 1234567.89, 'formato internacional');

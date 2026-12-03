@@ -4,12 +4,20 @@
  * ===================================================================== */
 (function () {
   'use strict';
-  const E = window.Engine, PZ = window.Parsers;
+  const E = window.Engine, PZ = window.Parsers, LG = window.Legal;
+  const fuenteOf = (j) => !j ? '' : j.fuente.startsWith('ACUERDO') ? 'Acuerdo' : j.fuente.startsWith('LEY') ? 'Ley' : 'CCT';
+  const fuenteChip = (j) => j ? `<span class="fchip f-${fuenteOf(j).toLowerCase()}${j.estado === 'INFERIOR' ? ' f-alert' : ''}" title="${esc(j.texto || '')}">${fuenteOf(j)}${j.estado === 'INFERIOR' ? ' ⚠' : ''}</span>` : '';
+  function shortCite(key) {
+    const f = LG.fundamento(key);
+    const n = f.normas.find((x) => !['ACUERDO', 'CCT', 'PRACTICA', 'DOCTRINA'].includes(x.tipo));
+    return n ? n.cita.replace(/\s*\(.*\)\s*$/, '').replace(/, \d{2}\/\d{2}\/\d{4}$/, '') : '';
+  }
+  const normaItem = (n) => `<li><span class="ntipo t-${n.tipo.toLowerCase()}">${esc(LG.TIPO_LABEL[n.tipo])}</span> <b>${esc(n.cita)}</b>${n.verificar ? ' <span class="verif" title="Fuente secundaria: cotejar con el texto oficial">verificar</span>' : ''}<div class="nres">${esc(n.resumen)}</div></li>`;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = E.money;
-  const LS_PARAMS = 'vn_params_v1', LS_MAP = 'vn_codemap_v1';
+  const LS_PARAMS = 'vn_params_v1', LS_MAP = 'vn_codemap_v1', LS_BRAND = 'vn_brand_v1';
   const SECTION_LABEL = { REM: 'Haberes remunerativos', NOREM: 'Haberes no remunerativos', DED: 'Deducciones (aportes y retenciones)', TOT: 'Totales', EMP: 'Contribuciones patronales (costo empleador)' };
   const SECTION_ORDER = ['REM', 'NOREM', 'DED', 'TOT', 'EMP'];
   const STATUS = {
@@ -35,6 +43,17 @@
     codeMap: loadJSON(LS_MAP, {}),
     payrolls: {}, results: {}, periodo: null, filter: 'ALL', search: '', open: new Set(), log: [],
   };
+
+  /* ---------------- Identidad corporativa ---------------- */
+  const brand = Object.assign({}, window.BRAND_DEFAULT || {}, loadJSON(LS_BRAND, {}));
+  function brandHTML(where) {
+    const logo = brand.logo ? `<img class="blogo" src="${esc(brand.logo)}" alt="Logo ${esc(brand.empresa || '')}">` : '';
+    if (where === 'rep') return `<div class="rep-brand">${logo}<div><b>${esc(brand.empresa || '')}</b><span>${esc(brand.linea || '')}</span></div></div>`;
+    return `${logo}<div class="btxt"><b>Validador de Nómina</b><span>${esc(brand.empresa || '')}${brand.linea ? ' · ' + esc(brand.linea) : ''}</span></div>`;
+  }
+  function renderBrand() { $('#brand').innerHTML = brandHTML('top'); document.title = `Validador de Nómina${brand.empresa ? ' — ' + brand.empresa : ''}`; }
+  function saveBrand() { localStorage.setItem(LS_BRAND, JSON.stringify({ empresa: brand.empresa, linea: brand.linea, logo: brand.logo })); renderBrand(); }
+  renderBrand();
 
   /* ---------------- PDF.js worker embebido ---------------- */
   if (window.pdfjsLib) {
@@ -221,7 +240,7 @@
     const groups = SECTION_ORDER.map((s) => {
       const rows = x.rows.filter((r) => r.section === s);
       if (!rows.length) return '';
-      return `<tr class="sec"><td colspan="8">${SECTION_LABEL[s]}</td></tr>` + rows.map((r) => {
+      return `<tr class="sec"><td colspan="10">${SECTION_LABEL[s]}</td></tr>` + rows.map((r) => {
         const st = STATUS[r.status];
         const btn = r.status === 'DIF'
           ? `<button class="btn-proof" data-proof="${esc(x.legajo)}|${r.key}">Ver demostración ›</button>`
@@ -232,16 +251,17 @@
           <td class="n">${money(r.calc)}</td>
           <td class="n ${r.status === 'DIF' ? 'difv' : ''}">${r.status === 'DIF' || r.status === 'NO_INF' ? money(r.dif) : r.status === 'OK' ? '<span class="muted">0,00</span>' : ''}</td>
           <td class="c"><span class="st st-${st.cls}" title="${st.txt}">${st.icon}</span></td>
+          <td class="cite">${esc(shortCite(r.key))}</td><td class="c">${fuenteChip(r.jerarquia)}</td>
           <td class="c">${btn}</td></tr>`;
       }).join('');
     }).join('');
     const unm = x.pay.unmapped.length ? `<div class="note warn">Conceptos de la nómina sin mapear (no validados): ${x.pay.unmapped.map((u) => `${esc(u.codigo)} ${esc(u.concepto)} ${money(u.importe)}`).join(' · ')}. Asígnelos en “Mapeo de conceptos”.</div>` : '';
-    const notes = [...m.supuestos.map((s) => `<div class="note">Supuesto: ${esc(s)}</div>`), ...m.alertas.map((s) => `<div class="note warn">${esc(s)}</div>`)].join('');
+    const notes = [...m.alertasLegales.map((s) => `<div class="note legal">⚖ ${esc(s)}</div>`), ...m.supuestos.map((s) => `<div class="note">Supuesto: ${esc(s)}</div>`), ...m.alertas.map((s) => `<div class="note warn">${esc(s)}</div>`)].join('');
     return `<div class="emp ${x.nDif ? 'has-dif' : 'all-ok'} ${open}" data-leg="${esc(x.legajo)}">
       <div class="emp-head"><span class="caret">▸</span><span class="leg">Legajo ${esc(x.legajo)}</span>
-        <span class="meta">${esc(e.convenio)} · ${esc(e.categoria)} · Ingreso ${esc(fmtD(e.fecha_ingreso))} · ${m.anios} años · Jornada ${e.jornada_pct}%</span>${badge}</div>
+        <span class="meta">${esc(e.convenio)} · ${esc(e.categoria)} · Ingreso ${esc(fmtD(e.fecha_ingreso))} · ${m.anios} años · Jornada ${e.jornada_pct}%</span>${m.alertasLegales.length ? `<span class="badge legal" title="Observaciones normativas">⚖ ${m.alertasLegales.length}</span>` : ''}${badge}</div>
       <div class="emp-body">
-        <table class="tbl cmp"><thead><tr><th>Concepto</th><th>Cód.</th><th>Cant.</th><th>Nómina</th><th>Recálculo</th><th>Diferencia</th><th>Estado</th><th></th></tr></thead><tbody>${groups}</tbody></table>
+        <table class="tbl cmp"><thead><tr><th>Concepto</th><th>Cód.</th><th>Cant.</th><th>Nómina</th><th>Recálculo</th><th>Diferencia</th><th>Estado</th><th>Base legal</th><th>Fuente</th><th></th></tr></thead><tbody>${groups}</tbody></table>
         ${unm}${notes}
       </div></div>`;
   }
@@ -259,22 +279,27 @@
     const st = STATUS[r.status];
     const e = x.emp;
     $('#modal-body').innerHTML = `
-      <div class="mh"><div><div class="mt">${esc(r.label)}</div><div class="muted">Legajo ${esc(leg)} · Período ${per} · Base normativa: ${esc(r.ref || '—')}</div></div><span class="badge ${st.cls}">${st.icon} ${st.txt}</span></div>
+      <div class="mh"><div><div class="mt">${esc(r.label)}</div><div class="muted">Legajo ${esc(leg)} · Período ${per}</div></div><span class="badge ${st.cls}">${st.icon} ${st.txt}</span></div>
       <div class="cmpbox">
         <div><div class="kl">Liquidado en nómina</div><div class="kv">${r.nomina == null ? '—' : money(r.nomina)}</div></div>
         <div><div class="kl">Cálculo correcto</div><div class="kv good">${money(r.calc)}</div></div>
         <div><div class="kl">Diferencia (nómina − correcto)</div><div class="kv ${r.status === 'DIF' ? 'bad' : ''}">${money(r.dif)}</div></div>
       </div>
+      ${r.jerarquia && r.jerarquia.texto ? `<div class="jer ${r.jerarquia.estado === 'INFERIOR' ? 'inf' : ''}"><div class="jt">Jerarquía normativa aplicada ${fuenteChip(r.jerarquia)}</div><div>${esc(r.jerarquia.texto)}</div><div class="xs muted">Orden: la ley y el convenio fijan el piso (arts. 7 y 8 LCT). Lo pactado con el empleado prevalece si es más favorable; si es inferior, se sustituye por el mínimo (arts. 12 y 13 LCT).</div></div>` : ''}
       <h4>Cómo se llega al importe correcto</h4>
       <table class="tbl steps"><thead><tr><th>#</th><th>Paso</th><th>Fórmula / dato</th><th>Valor</th></tr></thead><tbody>
         ${r.steps.map((s, i) => `<tr><td class="c">${i + 1}</td><td>${esc(s.label)}</td><td>${esc(s.formula)}</td><td class="n"><b>${esc(s.value)}</b></td></tr>`).join('')}
       </tbody></table>
       ${r.hints.length ? `<h4>Posible causa de la diferencia</h4><ul class="hints">${r.hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
       ${r.status === 'DIF' && !r.hints.length ? '<p class="muted">Sin hipótesis automática. Compare paso a paso con el cálculo del sistema de liquidación.</p>' : ''}
+      ${(() => { const ef = LG.efecto(r); return ef ? `<h4>Efecto laboral y previsional de la diferencia</h4><div class="efecto"><b>${esc(ef.titulo)}</b><div>${esc(ef.texto)}</div>${ef.normas.length ? `<div class="xs muted">Fundamento: ${esc(LG.cite(...ef.normas))}</div>` : ''}</div>` : ''; })()}
+      ${(() => { const f = LG.fundamento(r.key); return `<h4>Fundamento normativo del cálculo</h4><p class="regla">${esc(f.regla)}</p><ul class="normas">${f.normas.map(normaItem).join('')}</ul>`; })()}
+      ${[...r.obs, ...x.res.meta.alertasLegales].length ? `<h4>Observaciones normativas</h4>${[...r.obs, ...x.res.meta.alertasLegales].map((o) => `<div class="note legal">⚖ ${esc(o)}</div>`).join('')}` : ''}
       <h4>Condiciones pactadas utilizadas (maestro${e.periodo_desde ? `, vigente desde ${e.periodo_desde}` : ''})</h4>
       <div class="kvgrid">${[
         ['Convenio', e.convenio], ['Categoría', e.categoria], ['Ingreso', fmtD(e.fecha_ingreso)], ['Egreso', fmtD(e.fecha_egreso)], ['Básico', money(e.basico)], ['Jornada', e.jornada_pct + '%'],
         ['Antigüedad anual', e.pct_antig_anual + '% s/ ' + e.base_antig], ['Presentismo', e.pct_presentismo + '%'], ['Adicional pactado', money(e.adicional_fijo)], ['No remunerativo', money(e.no_rem_fijo)],
+        ['Básico CCT (piso)', e.basico_cct == null ? 'No cargado' : money(e.basico_cct)], ['Antig. CCT (piso)', e.pct_antig_cct == null ? 'No cargado' : e.pct_antig_cct + '%'], ['Presentismo CCT (piso)', e.pct_presentismo_cct == null ? 'No cargado' : e.pct_presentismo_cct + '%'], ['Recargos HE pactados', e.recargo_he50 + '% / ' + e.recargo_he100 + '%'], ['Vacaciones pactadas', e.dias_vac_pactados ? e.dias_vac_pactados + ' días' : 'Art. 150 LCT'],
         ['Divisor hora', e.divisor_hora], ['Afiliado sindicato', e.afiliado_sindicato ? 'Sí (' + e.pct_sindicato + '%)' : 'No'], ['Aporte CCT', e.pct_aporte_cct + '%'], ['Régimen contrib.', e.regimen_contrib], ['ART', e.pct_art + '% + ' + money(e.art_fijo)],
       ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
       ${x.res.meta.supuestos.length ? `<div class="note">${x.res.meta.supuestos.map(esc).join('<br>')}</div>` : ''}`;
@@ -300,22 +325,23 @@
     const detail = list.map((x) => {
       const rows = x.rows.filter((r) => includeOk ? r.status !== 'INFO' : r.status === 'DIF');
       return `<section class="rep-emp"><h3>Legajo ${esc(x.legajo)} <small>${esc(x.emp.convenio)} · ${esc(x.emp.categoria)} · ${x.res.meta.anios} años de antigüedad · jornada ${x.emp.jornada_pct}%</small></h3>
-        <table class="tbl"><thead><tr><th>Concepto</th><th>Nómina</th><th>Correcto</th><th>Diferencia</th><th>Cálculo correcto</th><th>Observación</th></tr></thead><tbody>
+        <table class="tbl"><thead><tr><th>Concepto</th><th>Nómina</th><th>Correcto</th><th>Diferencia</th><th>Cálculo correcto</th><th>Fundamento normativo</th><th>Causa probable y efecto laboral</th></tr></thead><tbody>
         ${rows.map((r) => {
           const last = r.steps.filter((s) => s.formula && s.value).slice(-2).map((s) => `${esc(s.label)}: ${esc(s.formula)} = ${esc(s.value)}`).join('<br>');
-          return `<tr class="r-${STATUS[r.status].cls}"><td>${esc(r.label)}${r.status === 'DIF' ? (r.derived ? ' <span class="tag der">derivada</span>' : ' <span class="tag org">origen</span>') : ''}<div class="muted xs">${esc(r.ref)}</div></td><td class="n">${r.nomina == null ? '—' : money(r.nomina)}</td><td class="n">${money(r.calc)}</td><td class="n ${r.status === 'DIF' ? 'difv' : ''}">${r.status === 'OK' ? '0,00' : money(r.dif)}</td><td class="xs">${last}</td><td class="xs">${r.hints.map(esc).join('<br>') || (r.status === 'DIF' ? 'Revisar cálculo del sistema.' : '')}</td></tr>`;
+          return `<tr class="r-${STATUS[r.status].cls}"><td>${esc(r.label)}${r.status === 'DIF' ? (r.derived ? ' <span class="tag der">derivada</span>' : ' <span class="tag org">origen</span>') : ''}${r.jerarquia ? ' ' + fuenteChip(r.jerarquia) : ''}</td><td class="n">${r.nomina == null ? '—' : money(r.nomina)}</td><td class="n">${money(r.calc)}</td><td class="n ${r.status === 'DIF' ? 'difv' : ''}">${r.status === 'OK' ? '0,00' : money(r.dif)}</td><td class="xs">${last}</td><td class="xs">${esc(LG.cite(...LG.FUND[r.key].normas.filter((i) => !['ACUERDO', 'CCT'].includes(i))))}${r.jerarquia && r.jerarquia.estado === 'INFERIOR' ? '<br><b>Arts. 7, 12 y 13 LCT</b>' : ''}</td><td class="xs">${r.hints.map(esc).join('<br>') || (r.status === 'DIF' ? 'Revisar cálculo del sistema.' : '')}${(() => { const ef = LG.efecto(r); return ef && !r.derived ? `<div class="ef-rep"><b>${esc(ef.titulo)}.</b> ${esc(ef.texto)}</div>` : ''; })()}</td></tr>`;
         }).join('')}</tbody></table>
-        ${x.res.meta.supuestos.map((s) => `<div class="note xs">Supuesto: ${esc(s)}</div>`).join('')}</section>`;
+        ${[...x.res.meta.alertasLegales.map((s) => `<div class="note legal xs">⚖ ${esc(s)}</div>`), ...x.rows.filter((r) => r.obs.length).flatMap((r) => r.obs.map((o) => `<div class="note legal xs">⚖ ${esc(r.label)}: ${esc(o)}</div>`)), ...x.res.meta.supuestos.map((s) => `<div class="note xs">Supuesto: ${esc(s)}</div>`)].join('')}</section>`;
     }).join('');
     return `<div class="rep">
-      <div class="rep-h"><div><h2>Reporte de validación de nómina — Período ${per}</h2>
+      <div class="rep-h"><div>${brandHTML('rep')}<h2>Reporte de validación de nómina — Período ${per}</h2>
       <div class="muted">Emitido el ${new Date().toLocaleString('es-AR')} · Información anonimizada por número de legajo · Tolerancia ${money(P.tolerancia)} · Tope base imponible ${money(tope.max)} (${esc(tope.fuente)})</div></div></div>
       <div class="rep-kpis"><div><b>${all.length - missing.length}</b> empleados validados</div><div><b>${withDif.length}</b> con diferencias</div><div><b>${withDif.reduce((a, x) => a + x.nOrig, 0)}</b> diferencias de origen a revisar</div><div><b>${withDif.reduce((a, x) => a + x.nDif - x.nOrig, 0)}</b> derivadas (se corrigen al corregir el origen)</div>${missing.length ? `<div><b>${missing.length}</b> legajos sin maestro: ${missing.map((m) => esc(m.legajo)).join(', ')}</div>` : ''}</div>
+      <div class="marco"><b>Marco normativo aplicado.</b> El recálculo sigue este orden de fuentes: (1) la ley (LCT, leyes de seguridad social) y el convenio colectivo fijan el piso irrenunciable (arts. 7, 8 y 12 LCT); (2) las condiciones pactadas con cada empleado de la sucursal prevalecen cuando son más favorables (art. 9 LCT; art. 959 CCyC); (3) la cláusula pactada por debajo del piso es nula y se sustituye por el mínimo (art. 13 LCT). Según la doctrina relevada, desde la Ley 27.802 lo pactado individualmente por encima del piso puede modificarse por acuerdo válido; mientras no se modifique, obliga. Cada diferencia indica su fundamento y su efecto laboral o previsional. Las citas marcadas "verificar" provienen de fuentes secundarias.</div>
       <h3>Resumen por empleado</h3>
       <table class="tbl"><thead><tr><th>Legajo</th><th>Convenio · categoría</th><th>Estado</th><th>Origen / total</th><th>Conceptos de origen a revisar</th><th>Dif. en neto</th></tr></thead><tbody>${resumen}</tbody></table>
       <h3>${includeOk ? 'Detalle por empleado' : 'Detalle de conceptos con diferencias'}</h3>
       ${detail || '<p>No se detectaron diferencias.</p>'}
-      <p class="muted xs">Alcance: recálculo según condiciones pactadas del maestro y parámetros normativos configurados. Impuesto a las ganancias y otras deducciones no se recalculan en esta versión. Los resultados requieren validación profesional antes de rectificar liquidaciones o presentaciones (F.931).</p>
+      <p class="muted xs">Alcance: recálculo según condiciones pactadas del maestro y parámetros normativos configurados. Impuesto a las ganancias y otras deducciones no se recalculan en esta versión. Los resultados y las citas normativas no constituyen dictamen jurídico: requieren validación profesional (contable y legal laboral) antes de rectificar liquidaciones o presentaciones (F.931) o de reclamar o compensar diferencias.</p>
     </div>`;
   }
   function openReport() {
@@ -341,7 +367,7 @@
     const rows = [];
     for (const per of Object.keys(state.results).sort()) for (const x of Object.values(state.results[per])) {
       if (x.missing) { rows.push({ Periodo: per, Legajo: x.legajo, Concepto: 'SIN MAESTRO', Estado: 'Dato faltante' }); continue; }
-      for (const r of x.rows) rows.push({ Periodo: per, Legajo: x.legajo, Seccion: SECTION_LABEL[r.section], Concepto: r.label, Codigo: r.codigo ?? '', Cantidad: r.cantidad ?? '', Nomina: r.nomina, Recalculo: r.calc, Diferencia: r.dif, Estado: STATUS[r.status].txt, Calculo: r.steps.map((s) => `${s.label}: ${s.formula} = ${s.value}`).join(' | '), Posible_causa: r.hints.join(' | '), Norma: r.ref });
+      for (const r of x.rows) rows.push({ Periodo: per, Legajo: x.legajo, Seccion: SECTION_LABEL[r.section], Concepto: r.label, Codigo: r.codigo ?? '', Cantidad: r.cantidad ?? '', Nomina: r.nomina, Recalculo: r.calc, Diferencia: r.dif, Estado: STATUS[r.status].txt, Calculo: r.steps.map((s) => `${s.label}: ${s.formula} = ${s.value}`).join(' | '), Posible_causa: r.hints.join(' | '), Fuente_aplicada: fuenteOf(r.jerarquia), Jerarquia: r.jerarquia ? r.jerarquia.texto || '' : '', Fundamento: LG.cite(...LG.FUND[r.key].normas.filter((i) => !['ACUERDO', 'CCT'].includes(i))), Efecto_laboral: (LG.efecto(r) || {}).texto || '', Observaciones: r.obs.join(' | ') });
     }
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Comparacion');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.filter((r) => r.Estado === 'Diferencia' || r.Estado === 'Dato faltante')), 'Diferencias');
@@ -358,12 +384,27 @@
     osSobreNoRem: 'Aporte de obra social también sobre sumas no remunerativas',
     heEnBaseSac: 'Las horas extra integran la mejor remuneración para el SAC (si son habituales)',
     sacTopeSeparado: 'SAC con tope propio (50% del tope máximo mensual)',
-    perdidaPresentismoPorInasistencia: 'Se pierde el presentismo con al menos una inasistencia injustificada',
+    perdidaPresentismoPorInasistencia: 'Se pierde el presentismo por inasistencias injustificadas',
+    inasistenciasToleradas: 'Inasistencias injustificadas toleradas por el CCT sin perder presentismo (verificar convenio)',
   };
   function renderParams() {
     const P = state.params;
     const topes = Object.entries(P.topes).sort(([a], [b]) => a.localeCompare(b));
     $('#params').innerHTML = `
+      <fieldset><legend>Identidad corporativa</legend>
+        <div class="grid2">
+          <div>
+            <label>Razón social mostrada<input type="text" id="br-emp" value="${esc(brand.empresa || '')}"></label>
+            <label>Línea secundaria (p. ej. CUIT)<input type="text" id="br-lin" value="${esc(brand.linea || '')}"></label>
+          </div>
+          <div>
+            <label>Logo (PNG, JPG o SVG; máx. 300 KB)<input type="file" id="br-logo" accept="image/png,image/jpeg,image/svg+xml"></label>
+            <div class="row">${brand.logo ? `<img class="blogo prev" src="${esc(brand.logo)}" alt="Logo">` : '<span class="muted">Sin logo en imagen: se usa el logotipo de texto.</span>'}
+              <button class="btn small" id="br-del">Quitar logo</button><button class="btn small" id="br-reset">Restablecer</button></div>
+            <small>Se guarda solo en este navegador.</small>
+          </div>
+        </div>
+      </fieldset>
       <div class="grid2">
         <fieldset><legend>General</legend>
           <label>Tolerancia por redondeo ($)<input type="number" step="0.01" data-p="tolerancia" value="${P.tolerancia}"></label>
@@ -380,7 +421,9 @@
           <label class="chk"><input type="checkbox" data-p="contribuciones.aplicarTopeMax" ${P.contribuciones.aplicarTopeMax ? 'checked' : ''}> Aplicar tope máximo a contribuciones</label>
         </fieldset>
         <fieldset><legend>Criterios de cálculo</legend>
-          ${Object.entries(P.criterios).map(([k, v]) => `<label class="chk"><input type="checkbox" data-p="criterios.${k}" ${v ? 'checked' : ''}> ${esc(CRIT_LABEL[k] || k)}</label>`).join('')}
+          ${Object.entries(P.criterios).map(([k, v]) => typeof v === 'number'
+            ? `<label>${esc(CRIT_LABEL[k] || k)}<input type="number" step="1" min="0" data-p="criterios.${k}" value="${v}"></label>`
+            : `<label class="chk"><input type="checkbox" data-p="criterios.${k}" ${v ? 'checked' : ''}> ${esc(CRIT_LABEL[k] || k)}</label>`).join('')}
         </fieldset>
       </div>
       <fieldset><legend>Topes de base imponible (Ley 24.241 art. 9 — resoluciones ANSES)</legend>
@@ -390,10 +433,19 @@
         </tbody></table>
         <small>Si un período no tiene tope cargado se usa el del período anterior más cercano y se marca como “Dato faltante”.</small>
       </fieldset>`;
+    $('#br-emp').addEventListener('change', (e) => { brand.empresa = e.target.value; saveBrand(); });
+    $('#br-lin').addEventListener('change', (e) => { brand.linea = e.target.value; saveBrand(); });
+    $('#br-logo').addEventListener('change', (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 300 * 1024) return alert('El logo supera 300 KB.');
+      const rd = new FileReader(); rd.onload = () => { brand.logo = rd.result; saveBrand(); renderParams(); }; rd.readAsDataURL(f);
+    });
+    $('#br-del').addEventListener('click', () => { brand.logo = ''; saveBrand(); renderParams(); });
+    $('#br-reset').addEventListener('click', () => { localStorage.setItem(LS_BRAND, '{}'); Object.assign(brand, { empresa: '', linea: '', logo: '' }, window.BRAND_DEFAULT || {}); renderBrand(); renderParams(); });
     $$('[data-p]').forEach((inp) => inp.addEventListener('change', () => {
       const path = inp.dataset.p.split('.');
       let o = state.params; for (let i = 0; i < path.length - 1; i++) o = o[path[i]];
-      o[path[path.length - 1]] = inp.type === 'checkbox' ? inp.checked : parseFloat(inp.value);
+      o[path[path.length - 1]] = inp.type === 'checkbox' ? inp.checked : (parseFloat(inp.value) || 0);
       saveParams();
     }));
     $$('[data-tope]').forEach((inp) => inp.addEventListener('change', () => {
